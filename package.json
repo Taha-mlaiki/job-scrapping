@@ -12,6 +12,7 @@
   "license": "ISC",
   "dependencies": {
     "dotenv": "^17.2.3",
+    "mongoose": "^8.19.2",
     "openai": "^6.7.0",
     "puppeteer": "^24.26.1",
     "puppeteer-extra": "^3.3.6",
