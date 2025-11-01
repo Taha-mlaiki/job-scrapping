@@ -1,4 +1,13 @@
-// --- AI Configuration ---
+import { GoogleGenerativeAI } from "@google/generative-ai";
+
+// 1. Initialize Google AI
+const apiKey = process.env.GEMINI_API_KEY;
+if (!apiKey) {
+  throw new Error("GEMINI_API_KEY is not set in .env file");
+}
+const genAI = new GoogleGenerativeAI(apiKey);
+const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+
 
 const myProfile = `
 --- Profile ---
@@ -34,24 +43,7 @@ Fast learner, eager to grow, and ready to contribute to any real-world project.
 `;
 
 
-const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
-const AI_MODEL = "anthropic/claude-3-haiku";
-
-/**
- * Uses OpenRouter AI to check if a job description matches a profile.
- * @param {string} jobDescription - The job description text.
- * @returns {Promise<object|null>} - Object {match, reason, email, motivation} or null on error.
- */
-export async function checkJobWithAI(jobDescription) {
-  if (!OPENROUTER_API_KEY) {
-    console.error("OPENROUTER_API_KEY is not set. Skipping AI check.");
-    return null;
-  }
-
-  const truncatedDesc = jobDescription.substring(0, 3000);
-
-  // --- Updated Prompt: Strict full-stack web filter ---
-  const systemPrompt = `
+ const systemPrompt = `
 You are an expert technical recruiter specialized in **full-stack web development** roles.
 You will receive a developer profile and a job description.
 Your task is to decide if this job is a real **web development role** that fits or interests the candidate.
@@ -99,50 +91,38 @@ Return ONLY a valid JSON object like this:
 - Output JSON only, no commentary.
 `;
 
+/**
+ * Checks a job description with the Gemini API.
+ * @param {string} description - The full job description text.
+ * @returns {Promise<object | null>} A promise that resolves to the parsed AI response or null.
+ */
+export async function checkJobWithAI(description) {
+  const fullPrompt = `${systemPrompt}\n\nHere is the job description to analyze:\n\n${description}`;
+
   try {
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "http://localhost",
-        "X-Title": "My Job Scraper"
-      },
-      body: JSON.stringify({
-        model: AI_MODEL,
-        messages: [
-          { "role": "system", "content": systemPrompt },
-          { "role": "user", "content": truncatedDesc }
-        ]
-      })
-    });
+    // 3. Call the Google API
+    const result = await model.generateContent(fullPrompt);
+    const response = result.response;
+    const text = response.text();
 
-    if (!response.ok) {
-      console.error(`AI API error! Status: ${response.status}`);
-      const errData = await response.text();
-      console.error("Error details:", errData);
+    // 4. Parse the JSON response
+    // Find the JSON block
+    const jsonMatch = text.match(/```json\n([\s\S]*?)\n```/);
+    if (!jsonMatch || !jsonMatch[1]) {
+      console.error("AI Error: No JSON block found in the response.");
+      console.log("Raw AI Response:", text); // Log what the AI sent
       return null;
     }
-
-    const data = await response.json();
-    const aiResponseContent = data.choices[0].message.content;
-
-    try {
-      const parsedResponse = JSON.parse(aiResponseContent);
-      return {
-        match: parsedResponse.match || "NO",
-        reason: parsedResponse.reason || "No reason provided.",
-        email: parsedResponse.email === "null" ? null : parsedResponse.email,
-        motivation: parsedResponse.motivation === "null" ? null : parsedResponse.motivation
-      };
-    } catch (parseErr) {
-      console.error("Error parsing AI JSON response:", parseErr.message);
-      console.log("Raw AI response:", aiResponseContent);
-      return null;
-    }
+    
+    const jsonString = jsonMatch[1];
+    const aiResponse = JSON.parse(jsonString);
+    return aiResponse;
 
   } catch (err) {
-    console.error("Error calling OpenRouter:", err.message);
+    console.error("Error calling Gemini API:", err.message);
+    if (err.message.includes('API key not valid')) {
+      console.error("Please check your GEMINI_API_KEY in the .env file.");
+    }
     return null;
   }
 }

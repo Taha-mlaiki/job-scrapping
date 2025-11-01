@@ -1,13 +1,13 @@
 // src/index.js
 import "dotenv/config";
 import { launchBrowser } from "./utils/browser.js";
-// --- CHANGED ---
 import { connectToDatabase, disconnectFromDatabase } from "./utils/database.js";
 import { sendErrorToDiscord } from "./utils/discordError.js";
 
 // Import all your scrapers
 import { scrapeIndeed } from "./scrapers/indeed.js";
 import { scrapeRekrute } from "./scrapers/rekrute.js";
+import { Job } from "./utils/jobModel.js";
 
 const RUN_INTERVAL_MS = 120 * 60 * 1000; // 120 minutes
 
@@ -15,23 +15,30 @@ async function runAllScrapes() {
   console.log("--- Starting new master scrape run ---");
   let browser;
   try {
-    // 1. Connect to DB *once*
+    // 1. Connect to DB
     await connectToDatabase();
 
-    // 2. Launch browser ONE time
+    // --- 2. THIS IS THE FIX ---
+    console.log("Fetching existing job IDs from database...");
+
+    // Get the full job objects, not just the 'id' field
+    const allIds = await Job.distinct("id");
+
+    // Now, map them to the 'id' property
+    const existingJobIds = new Set(allIds);
+
+    console.log(`Loaded ${existingJobIds.size} existing job IDs.`);
+    // --- END FIX ---
+
+    // 3. Launch browser
     browser = await launchBrowser();
 
-    // 3. Run all scrapers.
-    // We no longer pass 'existingJobIds'.
-    // The scrapers will save to the DB themselves.
-    await Promise.all([
-      scrapeIndeed(browser),
-      scrapeRekrute(browser),
-    ]);
-    
-    // 4. No save step needed.
-    console.log("--- Master scrape run finished successfully ---");
-
+    // 4. Run all scrapers and PASS the Set of IDs
+    console.log("Starting Indeed scraper...");
+    await scrapeIndeed(browser, existingJobIds),
+      console.log("Starting rekrute scraper...");
+    await scrapeRekrute(browser, existingJobIds),
+      console.log("--- Master scrape run finished successfully ---");
   } catch (err) {
     console.error("--- FATAL SCRAPER ERROR ---", err);
     if (err instanceof Error) {

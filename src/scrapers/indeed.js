@@ -21,14 +21,12 @@ function getJobIdFromUrl(urlString) {
 }
 // --- End Indeed-Specific Config ---
 
-export async function scrapeIndeed(browser) {
+export async function scrapeIndeed(browser, existingJobIds) {
   console.log("--- Starting Indeed Scrape ---");
   const page = await newPageWithProxy(browser);
 
   for (const query of SEARCH_QUERIES) {
     console.log(`Indeed: Searching for query: "${query}"`);
-    // --- 3. REMOVED 'newJobsFromThisQuery' array ---
-
     const encodedQuery = encodeURIComponent(query);
     const url = `https://ma.indeed.com/jobs?q=${encodedQuery}`;
 
@@ -36,6 +34,7 @@ export async function scrapeIndeed(browser) {
       await page.goto(url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector("h2.jobTitle", { timeout: 10000 });
     } catch (err) {
+      // ... (error handling code is unchanged) ...
       console.warn(`Indeed: Could not find job titles for "${query}".`);
       if (err instanceof Error) {
         await sendErrorToDiscord(
@@ -43,7 +42,6 @@ export async function scrapeIndeed(browser) {
           `Indeed: Failed to load search page (Proxy failure?). Query: "${query}"`
         );
       }
-      // Screenshot logic...
       continue;
     }
 
@@ -66,43 +64,37 @@ export async function scrapeIndeed(browser) {
         continue;
       }
 
-      // --- 4. REMOVED 'existingJobIds.has(newJobId)' check ---
+      // --- 2. THIS IS THE FIX ---
+      if (existingJobIds.has(newJobId)) {
+        continue; // Job already exists, skip
+      }
+      // --- END FIX ---
 
+      // This code will now ONLY run for new jobs
+      console.log(`Indeed: Found new job, visiting page... ${job.title}`);
       let description = "";
       let finalUrl = job.url;
       let retries = 0;
       while (retries < RETRY_LIMIT) {
-        // ... (This 'while' loop for page.goto() stays the same) ...
+        // ... (The 'while' loop for page.goto() stays exactly the same) ...
         try {
-          await page.goto(job.url, {
-            waitUntil: "domcontentloaded",
-            timeout: 15000,
-          });
+          await page.goto(job.url, { waitUntil: "domcontentloaded", timeout: 15000 });
           finalUrl = page.url();
           const descExists = await page.$("#jobDescriptionText");
           if (descExists) {
-            description = await page.$eval("#jobDescriptionText", (el) =>
-              el.innerText.trim()
-            );
+            description = await page.$eval("#jobDescriptionText", (el) => el.innerText.trim());
           } else {
             description = "Description not found";
           }
           break; // success
         } catch (err) {
           retries++;
-          console.log(
-            `Indeed: Error loading job page, retry ${retries}: ${job.url}`
-          );
+          console.log(`Indeed: Error loading job page, retry ${retries}: ${job.url}`);
           if (retries === RETRY_LIMIT) {
             if (err instanceof Error) {
-              await sendErrorToDiscord(
-                err,
-                `Indeed: Failed to load job page after ${RETRY_LIMIT} retries. URL: ${job.url}`
-              );
+              await sendErrorToDiscord(err, `Indeed: Failed to load job page. URL: ${job.url}`);
             }
-            // Add screenshot logic here if you want
           }
-          // Add a small delay before retrying
           await new Promise((r) => setTimeout(r, 2000));
         }
       }
@@ -113,37 +105,30 @@ export async function scrapeIndeed(browser) {
 
         if (aiResponse && aiResponse.match === "YES") {
           console.log(`+++ Indeed: AI MATCH: ${job.title}`);
-          await sendDiscordAlert(
-            job.title,
-            finalUrl,
-            description,
-            aiResponse
-          );
+          await sendDiscordAlert(job.title, finalUrl, description, aiResponse);
 
-          // --- 5. NEW: SAVE TO MONGODB ---
           try {
             const newJob = {
               id: newJobId,
               source: "indeed",
               title: job.title,
-              description,
-              url: finalUrl,
+              description, url: finalUrl,
               email: aiResponse.email,
               motivation: aiResponse.motivation,
             };
             
             await Job.create(newJob);
             console.log(`Indeed: Saved new job to MongoDB: ${job.title}`);
+            // --- 3. ADD ID TO SET ---
+            existingJobIds.add(newJobId);
 
           } catch (err) {
-            if (err.code === 11000) { // Duplicate key error
-              console.log(`Indeed: Job already exists in DB. Skipping.`);
+            if (err.code === 11000) {
+              console.log(`Indeed: Job already exists in DB (race condition). Skipping.`);
             } else {
               console.error('Indeed: Error saving job to DB:', err.message);
             }
           }
-          // --- END NEW SAVE LOGIC ---
-
         } else {
           console.log(`--- Indeed: AI REJECT: ${job.title}`);
         }
@@ -151,19 +136,15 @@ export async function scrapeIndeed(browser) {
         console.log(`Indeed: Skipping job (no description): ${job.title}`);
       }
       
-      // Keep the slowdown delay
       console.log("Slowing down... waiting 5-10 seconds.");
       const randomDelay = Math.floor(Math.random() * 5000) + 5000;
       await new Promise((r) => setTimeout(r, randomDelay));
     }
 
-    // --- 6. REMOVED 'break' LOGIC ---
     console.log(`Indeed: Finished query "${query}". Moving to next...`);
-    console.log("Slowing down... waiting 3-5 seconds before next query.");
     await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 2000) + 3000));
   }
 
   await page.close();
   console.log("--- Indeed Scrape Finished ---");
-  // --- 7. REMOVED 'return' statement ---
 }
