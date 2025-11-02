@@ -8,6 +8,7 @@ import { sendErrorToDiscord } from "./utils/discordError.js";
 import { scrapeIndeed } from "./scrapers/indeed.js";
 import { scrapeRekrute } from "./scrapers/rekrute.js";
 import { Job } from "./utils/jobModel.js";
+import { scrapeJobzyn } from "./scrapers/jobzyn.js";
 
 const RUN_INTERVAL_MS = 120 * 60 * 1000; // 120 minutes
 
@@ -38,6 +39,8 @@ async function runAllScrapes() {
     await scrapeIndeed(browser, existingJobIds),
       console.log("Starting rekrute scraper...");
     await scrapeRekrute(browser, existingJobIds),
+      console.log("Starting jobzyn scraper...");
+    await scrapeJobzyn(browser, existingJobIds),
       console.log("--- Master scrape run finished successfully ---");
   } catch (err) {
     console.error("--- FATAL SCRAPER ERROR ---", err);
